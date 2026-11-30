@@ -92,12 +92,19 @@ impl Meeting {
     }
 
     /// Empieza a escuchar `pid` (o todo el audio del equipo con `None`) y a
-    /// transcribir (el idioma lo detecta AssemblyAI). Detiene la escucha
+    /// transcribir. Con `language` (`"es"`, `"en"`…), AssemblyAI se inclina
+    /// hacia ese idioma; sin él, detecta cualquiera de sus 32 (y con audio
+    /// poco claro puede escribir árabe o ruso). Detiene la escucha
     /// anterior. Lanza si falta la clave; los fallos de captura o de red
     /// llegan por `poll()`.
     /// Con `microphone`, también el micrófono, en su propia conexión: lo que
     /// dice el usuario llega aparte (`who: "me"`).
-    pub fn start(pid: Option<u32>, microphone: bool) -> Result<(), String> {
+    pub fn start(pid: Option<u32>, microphone: bool, language: Option<String>) -> Result<(), String> {
+        let language = match language.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(code) if is_language_code(code) => Some(code.to_ascii_lowercase()),
+            Some(code) => return Err(format!("Idioma no válido: {code}")),
+        };
         let key = crate::settings::transcription_key().ok_or("Guarda tu clave de AssemblyAI para transcribir.")?;
         if let Some(pid) = pid
             && !imp::alive(pid)
@@ -115,7 +122,7 @@ impl Meeting {
             std::thread::Builder::new()
                 .name("maka-meeting".into())
                 .spawn(move || {
-                    let result = listen(target, microphone, &key, &stop, &shared);
+                    let result = listen(target, microphone, language.as_deref(), &key, &stop, &shared);
                     stop.store(true, Ordering::SeqCst);
                     let mut s = shared.lock().unwrap();
                     s.level = 0.0;
@@ -206,11 +213,22 @@ impl Who {
     }
 }
 
-fn assemblyai_url(who: Who) -> String {
-    format!(
+/// Un código de idioma como los que acepta AssemblyAI (`es`, `en`, `pt`…).
+fn is_language_code(code: &str) -> bool {
+    (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphabetic())
+}
+
+/// `language_codes=["es"]` inclina cada palabra hacia ese idioma (no lo
+/// impone, pero evita que el audio confuso salga en otro).
+fn assemblyai_url(who: Who, language: Option<&str>) -> String {
+    let mut url = format!(
         "wss://streaming.assemblyai.com/v3/ws?speech_model={MODEL}&encoding=pcm_s16le&sample_rate={RATE_OUT}&speaker_labels={}",
         who == Who::Others
-    )
+    );
+    if let Some(code) = language {
+        url.push_str(&format!("&language_codes=%5B%22{code}%22%5D"));
+    }
+    url
 }
 
 type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
@@ -234,10 +252,10 @@ fn describe_error(text: &str) -> String {
 
 /// Conecta y espera el `Begin`: una clave mala se acepta al conectar y se
 /// rechaza justo después con un `Error`.
-fn connect(who: Who, key: &str) -> Result<Socket, String> {
+fn connect(who: Who, language: Option<&str>, key: &str) -> Result<Socket, String> {
     use tungstenite::Message;
     use tungstenite::client::IntoClientRequest;
-    let mut request = assemblyai_url(who).into_client_request().map_err(|e| e.to_string())?;
+    let mut request = assemblyai_url(who, language).into_client_request().map_err(|e| e.to_string())?;
     request.headers_mut().insert(
         "Authorization",
         key.parse().map_err(|_| "la clave de AssemblyAI tiene caracteres no válidos")?,
@@ -336,7 +354,14 @@ enum Drop {
     Done(Result<(), String>),
 }
 
-fn listen(target: Target, microphone: bool, key: &str, stop: &AtomicBool, shared: &Mutex<Shared>) -> Result<(), String> {
+fn listen(
+    target: Target,
+    microphone: bool,
+    language: Option<&str>,
+    key: &str,
+    stop: &AtomicBool,
+    shared: &Mutex<Shared>,
+) -> Result<(), String> {
     // La captura primero: si la app no admite captura, falla antes de gastar
     // conexión con AssemblyAI.
     let stop_capture = Arc::new(AtomicBool::new(false));
@@ -366,7 +391,7 @@ fn listen(target: Target, microphone: bool, key: &str, stop: &AtomicBool, shared
         let mut links = Vec::new();
         let mut failed = None;
         for &who in whos {
-            match connect(who, key) {
+            match connect(who, language, key) {
                 Ok(socket) => links.push(Link::new(who, socket)),
                 Err(e) => {
                     failed = Some(e);
@@ -624,7 +649,7 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHUNK_100MS, Who, assemblyai_url, decimate, describe_error, fatal, imp, is_call_app};
+    use super::{CHUNK_100MS, Who, assemblyai_url, decimate, describe_error, fatal, imp, is_call_app, is_language_code};
 
     #[test]
     fn la_lista_de_apps_deja_fuera_los_ayudantes() {
@@ -646,12 +671,20 @@ mod tests {
 
     #[test]
     fn la_url_pide_lo_que_entrega_la_captura() {
-        let others = assemblyai_url(Who::Others);
+        let others = assemblyai_url(Who::Others, None);
         assert!(others.starts_with("wss://streaming.assemblyai.com/v3/ws?speech_model=assemblyai-stt-3-7-realtime"));
         assert!(others.contains("encoding=pcm_s16le&sample_rate=16000"));
         assert!(others.ends_with("speaker_labels=true"));
         // La voz del usuario no se separa: es una sola.
-        assert!(assemblyai_url(Who::Me).ends_with("speaker_labels=false"));
+        assert!(assemblyai_url(Who::Me, None).ends_with("speaker_labels=false"));
+    }
+
+    #[test]
+    fn el_idioma_va_como_language_codes() {
+        assert!(assemblyai_url(Who::Others, Some("es")).ends_with("speaker_labels=true&language_codes=%5B%22es%22%5D"));
+        assert!(!assemblyai_url(Who::Me, None).contains("language_codes"));
+        assert!(is_language_code("es") && is_language_code("EN"));
+        assert!(!is_language_code("e") && !is_language_code("es&x=1") && !is_language_code("\"es\""));
     }
 
     #[test]
@@ -668,8 +701,18 @@ mod tests {
     #[test]
     #[ignore]
     fn assemblyai_rechaza_una_clave_falsa() {
-        let error = super::connect(Who::Others, "00000000000000000000000000000000").err().expect("rechazo");
+        let error = super::connect(Who::Others, None, "00000000000000000000000000000000").err().expect("rechazo");
         assert!(error.starts_with("AssemblyAI rechazó la clave"), "{error}");
+    }
+
+    // Red real y clave guardada: AssemblyAI acepta `language_codes` con este
+    // modelo (contesta Begin en vez de cerrar).
+    #[test]
+    #[ignore]
+    fn assemblyai_acepta_el_idioma() {
+        let key = crate::settings::transcription_key().expect("clave de AssemblyAI guardada");
+        let mut socket = super::connect(Who::Others, Some("es"), &key).expect("Begin");
+        socket.send(tungstenite::Message::text(r#"{"type":"Terminate"}"#)).ok();
     }
 
     #[test]

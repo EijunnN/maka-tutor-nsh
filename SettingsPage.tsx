@@ -15,13 +15,15 @@ export function SettingsPage(props: {
   onKeyChange: (hint: string | null) => void;
   gatewayHint: string | null;
   onGatewayChange: (hint: string | null) => void;
+  puck: boolean;
+  onPuck: (on: boolean) => void;
 }) {
   return (
     <Scroll class="flex-1" contentClass="gap-6 px-4 pt-4 pb-6">
       <ModelSection {...props} />
       <ClaudeAccess {...props} />
       <TranscriptionSection />
-      <GeneralSection />
+      <GeneralSection puck={props.puck} onPuck={props.onPuck} />
       <AboutSection />
     </Scroll>
   );
@@ -244,7 +246,7 @@ function TranscriptionSection() {
   );
 }
 
-function GeneralSection() {
+function GeneralSection(props: { puck: boolean; onPuck: (on: boolean) => void }) {
   const launch = signal(safe(() => Settings.launchAtLogin(), false));
   const error = signal("");
   const toggle = (checked: boolean) => {
@@ -260,6 +262,10 @@ function GeneralSection() {
     <Section title="General" error={error() || null} note="Arranca oculta en la bandeja, lista para Ctrl+Shift+Espacio.">
       <Row title="Abrir al iniciar sesión">
         <Toggle checked={launch()} onChange={toggle} label="Abrir al iniciar sesión" />
+      </Row>
+      <Divider />
+      <Row title="Botón flotante" detail="Al ocultar el panel, un círculo abajo a la derecha lo vuelve a abrir. Arrástralo por el borde.">
+        <Toggle checked={props.puck} onChange={props.onPuck} label="Botón flotante" />
       </Row>
     </Section>
   );

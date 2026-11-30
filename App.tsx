@@ -6,7 +6,7 @@
 // El panel se excluye de las capturas (SetWindowDisplayAffinity), vive en la
 // bandeja y tiene un "modo fantasma" en el que los clics lo atraviesan.
 import { platform } from "process";
-import { cleanup, effect, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, mount, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button, Input, Scrollbar, TextView } from "nsh/base";
 import { currentWindow, displays, GlobalShortcut, Tray, Window, type WindowRef } from "nsh/desktop";
 import { Screen, type Shot } from "maka-tutor-nsh/native";
@@ -20,6 +20,7 @@ import { UpdateBanner } from "./UpdateBanner";
 import { checkUpdates, watchUpdates } from "./updates";
 import { MeetingPage } from "./MeetingPage";
 import { type Selection, Selector } from "./Selector";
+import { openPuck } from "./Puck";
 import icon from "./tray.svg";
 
 const HOTKEY = "mod+shift+space";
@@ -144,15 +145,16 @@ function App() {
   // ventanas `overlay` dejan pasar los clics, el selector es una ventana a
   // pantalla completa que muestra la propia captura de fondo.
   let selector: WindowRef | null = null;
-  let capturing = false;
+  // Mientras se captura, el botón flotante no aparece (saldría en la captura en Linux).
+  const capturing = signal(false);
   const captureAndAsk = async () => {
-    if (selector || capturing) return;
+    if (selector || capturing()) return;
     if (shots().length >= MAX_SHOTS) {
       status.set(`Como mucho ${MAX_SHOTS} capturas por pregunta: envía o quita alguna.`);
       win.focus();
       return;
     }
-    capturing = true;
+    capturing.set(true);
     const wasVisible = !!win.state()?.visible;
     let full: Shot;
     try {
@@ -167,7 +169,7 @@ function App() {
       win.focus();
       return;
     } finally {
-      capturing = false;
+      capturing.set(false);
     }
     const display = linux ? null : displayFor(full);
     if (!linux && !display) {
@@ -421,6 +423,38 @@ function App() {
   });
   cleanup(() => Tray.set(null));
 
+  // Botón flotante: aparece al ocultar el panel (y al arrancar, que empieza
+  // oculto) y se va al mostrarlo. No sale durante una captura.
+  const puckOn = signal(true);
+  Settings.loadPuck().then((on) => puckOn.set(on));
+  const changePuck = (on: boolean) => {
+    puckOn.set(on);
+    Settings.savePuck(on).catch((error) => status.set(`No se pudo guardar: ${errorText(error)}`));
+  };
+  let puck: WindowRef | null = null;
+  effect(() => {
+    const want = puckOn() && !win.state()?.visible && !capturing() && !Window.get("selector");
+    untracked(() => {
+      if (want && !puck) {
+        try {
+          const opened = openPuck({ onOpen: () => win.focus(), listening: () => meeting.active, shots: () => shots().length });
+          puck = opened;
+          opened.on("close", () => {
+            if (puck === opened) puck = null;
+          });
+          protect();
+        } catch (error) {
+          status.set(`No se pudo abrir el botón flotante: ${errorText(error)}`);
+        }
+      } else if (!want && puck) {
+        const open = puck;
+        puck = null;
+        open.close();
+      }
+    });
+  });
+  cleanup(() => puck?.close());
+
 
   return (
     // Siempre oscuro (nsh.json "appearance": "dark"), como el Maka de Electron:
@@ -482,7 +516,7 @@ function App() {
       {page() === "meeting" ? (
         <MeetingPage meeting={meeting} shots={shots} onCapture={() => void captureAndAsk()} onRemoveShot={removeShot} onClearShots={() => shots.set([])} />
       ) : page() === "settings" ? (
-        <SettingsPage model={model()} busy={busy()} onModel={changeModel} keyHint={keyHint()} onKeyChange={changeKey} gatewayHint={gatewayHint()} onGatewayChange={changeGateway} />
+        <SettingsPage model={model()} busy={busy()} onModel={changeModel} keyHint={keyHint()} onKeyChange={changeKey} gatewayHint={gatewayHint()} onGatewayChange={changeGateway} puck={puckOn()} onPuck={changePuck} />
       ) : page() === "history" ? (
         <View class="flex-1 gap-3 px-4 pt-3">
           <View class="flex-row items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2">

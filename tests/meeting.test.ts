@@ -335,7 +335,7 @@ test("varias capturas van juntas, en orden, en una sola intervención", async ()
 test("con voces y micrófono: «Tú» es contexto, cada voz con su etiqueta y los renombres llegan a Claude", async () => {
   const m = new MeetingController(() => "claude-sonnet-5-5");
   m.start(null);
-  expect(started.at(-1)).toEqual([null, true]);
+  expect(started.at(-1)).toEqual([null, true, "es"]);
   const msg = (list: [string, string][], who: "me" | "others") =>
     JSON.stringify(who === "me" ? turn(list.map(([w]) => w).join(" "), {}, "me") : words(list));
   // El usuario habla: queda como «Tú», sin pedir respuesta.
@@ -381,7 +381,7 @@ test("sin micrófono, todo es de los demás y Rust abre una sola conexión", asy
   const m = new MeetingController(() => "claude-sonnet-5-5");
   m.setMicrophone(false);
   m.start(null);
-  expect(started.at(-1)).toEqual([null, false]);
+  expect(started.at(-1)).toEqual([null, false, "es"]);
   queue.push(JSON.stringify(words([["Hi", "A"], ["there.", "A"]])));
   await tick(400);
   expect(m.turns()[0].speaker).toBe("v0");

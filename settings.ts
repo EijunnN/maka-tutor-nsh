@@ -58,6 +58,18 @@ export async function saveModel(id: string): Promise<void> {
   else await Storage.setItem(MODEL_KEY, id);
 }
 
+const PUCK_KEY = "puck";
+
+/** El botón flotante que reabre el panel oculto (activado salvo que se quite). */
+export async function loadPuck(): Promise<boolean> {
+  return (await Storage.getItem(PUCK_KEY).catch(() => null)) !== "off";
+}
+
+export async function savePuck(on: boolean): Promise<void> {
+  if (on) await Storage.removeItem(PUCK_KEY);
+  else await Storage.setItem(PUCK_KEY, "off");
+}
+
 /** Pone en uso la API key guardada, si hay, y la devuelve enmascarada. */
 export function loadApiKey(): string | null {
   return ApiKey.load() ? (ApiKey.hint() ?? null) : null;

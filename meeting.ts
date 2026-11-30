@@ -41,6 +41,16 @@ export const WARMUP = "La reunión aún no ha empezado. Lee el contexto y respon
 const CONTEXT_KEY = "meeting.context";
 const ME_KEY = "meeting.me";
 const MIC_KEY = "meeting.microphone";
+const LANGUAGE_KEY = "meeting.language";
+
+/** El idioma de la reunión: AssemblyAI se inclina hacia él. `auto`: detecta
+ * cualquiera, y con audio poco claro puede escribir en otro (árabe, ruso…). */
+export type Language = "es" | "en" | "auto";
+export const LANGUAGES: { id: Language; label: string; detail: string }[] = [
+  { id: "es", label: "Español", detail: "Si todos hablan español: no se cuelan otros idiomas" },
+  { id: "en", label: "Inglés", detail: "English" },
+  { id: "auto", label: "Detectar", detail: "Para reuniones en varios idiomas" },
+];
 /** Donde estaban los documentos antes (el Storage tiene cuota); se migran a archivos. */
 const OLD_DOCS_KEY = "meeting.docs";
 /** Más que esto puede pasar del millón de tokens de contexto del modelo (en
@@ -163,6 +173,8 @@ export class MeetingController {
   readonly docs = signal<Doc[]>([]);
   /** Escuchar también el micrófono (su canal es «Tú»). Se recuerda. */
   readonly microphone = signal(true);
+  /** El idioma en que se habla. Se recuerda. */
+  readonly language = signal<Language>("es");
   /** Nombres que el usuario dio a las voces de esta escucha (`v0` → «Ana»). */
   readonly names = signal<Record<string, string>>({});
 
@@ -193,7 +205,18 @@ export class MeetingController {
     Storage.getItem(MIC_KEY)
       .then((value) => value !== null && this.microphone.set(value === "1"))
       .catch(() => {});
+    Storage.getItem(LANGUAGE_KEY)
+      .then((value) => {
+        const known = LANGUAGES.find((l) => l.id === value);
+        if (known) this.language.set(known.id);
+      })
+      .catch(() => {});
     void this.loadDocs();
+  }
+
+  setLanguage(language: Language) {
+    this.language.set(language);
+    Storage.setItem(LANGUAGE_KEY, language).catch(() => {});
   }
 
   setMicrophone(enabled: boolean) {
@@ -315,9 +338,10 @@ ${doc.text.trim()}
   start(source: Source | null) {
     this.stop();
     const microphone = this.microphone();
-    Meeting.start(source?.pid ?? null, microphone);
+    const language = this.language();
+    Meeting.start(source?.pid ?? null, microphone, language === "auto" ? null : language);
     this.source.set(
-      `${source ? `${source.name} · ${source.pid}` : "Todo el audio del equipo"}${microphone ? " + tu micrófono" : ""}`,
+      `${source ? `${source.name} · ${source.pid}` : "Todo el audio del equipo"}${microphone ? " + tu micrófono" : ""}${language === "auto" ? "" : ` · ${LANGUAGES.find((l) => l.id === language)?.label}`}`,
     );
     this.transcript = new Transcript();
     this.names.set({});

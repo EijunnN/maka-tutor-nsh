@@ -4,7 +4,7 @@
 import { Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button, Input, TextView } from "nsh/base";
 import { Meeting, TranscriptionKey, type Shot } from "maka-tutor-nsh/native";
-import { LARGE_CONTEXT_CHARS, MAX_SHOTS, ME, type MeetingController, type Source, type Turn } from "./meeting";
+import { LANGUAGES, LARGE_CONTEXT_CHARS, MAX_SHOTS, ME, type MeetingController, type Source, type Turn } from "./meeting";
 import { Shots } from "./Shots";
 import {
   card,
@@ -144,6 +144,20 @@ function Setup(props: { meeting: MeetingController }) {
             chosen={chosen() === null}
             onPress={() => chosen.set(null)}
           />
+        </Section>
+
+        <Section title="Idioma de la reunión">
+          {LANGUAGES.map((language, index) => (
+            <View>
+              {index > 0 ? <Divider /> : null}
+              <Choice
+                title={language.label}
+                detail={language.detail}
+                chosen={m.language() === language.id}
+                onPress={() => m.setLanguage(language.id)}
+              />
+            </View>
+          ))}
         </Section>
 
         <Section
